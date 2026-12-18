@@ -1,13 +1,14 @@
 {
   "name": "last-island-survival",
-  "version": "2.6.0",
+  "version": "2.7.0",
   "private": true,
-  "description": "Open-access island battle royale with room browser, random drops, AI combat, loot rarity and high-quality Three.js graphics",
+  "description": "Open-access 3D island battle royale with resilient startup, local Three.js, AI, randomized drops and adaptive high graphics",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
   },
   "dependencies": {
+    "three": "0.160.0",
     "ws": "^8.18.0"
   }
 }
