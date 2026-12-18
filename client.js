@@ -1,13 +1,8 @@
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
-import { Sky } from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/objects/Sky.js';
-import { EffectComposer } from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { SMAAPass } from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/postprocessing/SMAAPass.js';
 const $=id=>document.getElementById(id), params=new URLSearchParams(location.search);
 const wsProto=location.protocol==='https:'?'wss':'ws',serverUrl=params.get('server')||`${wsProto}://${location.host}`;
 let ws,myId,roomCode,host=false,started=false,scene,camera,renderer,clock,me,yaw=0,pitch=-.18,camDistance=7.2,firstPerson=false,authWait=null;
-let phase='waiting',hp=100,zoneRadius=104,dropStart=0,phaseEnd=0,velocityY=0,onGround=true,pointerLocked=false,lastMove=0,composer=null;
+let phase='waiting',hp=100,zoneRadius=104,dropStart=0,phaseEnd=0,velocityY=0,onGround=true,pointerLocked=false,lastMove=0;
 const keys={},remote=new Map(),remoteMeshes=new Map(),effects=[];let zoneRing,zoneWall,plane,toastTimer;
 const touchMove={x:0,y:0}, touchState={moveId:null,lookId:null,run:false,jump:false,lastX:0,lastY:0};
 const mat=(c,r=.88)=>new THREE.MeshStandardMaterial({color:c,roughness:r});
@@ -15,15 +10,16 @@ const M={grass:mat(0x526e48),sand:mat(0xb7a77e),rock:mat(0x777b73),bark:mat(0x59
 function send(o){if(ws?.readyState===1)ws.send(JSON.stringify(o));}
 function message(t){$('msg').textContent=t;}
 function toast(t){$('toast').textContent=t;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').textContent='',2600);}
-function connect(){return new Promise((ok,no)=>{let settled=false;const finish=(fn,value)=>{if(settled)return;settled=true;clearTimeout(timer);authWait=null;fn(value);};const timer=setTimeout(()=>{finish(no,Error('서버 응답 시간이 초과되었습니다. 서버 주소와 배포 상태를 확인해 주세요.'));try{ws?.close();}catch{}},12000);try{ws=new WebSocket(serverUrl);}catch(e){finish(no,Error('서버 주소가 올바르지 않습니다: '+serverUrl));return;}authWait={ok:()=>finish(ok),no:e=>finish(no,e)};ws.onopen=()=>send({type:'auth',code:$('inviteCode').value.trim()});ws.onerror=()=>{if(authWait)authWait.no(Error('게임 서버에 연결할 수 없습니다. 서버가 실행 중인지, WebSocket 주소가 맞는지 확인해 주세요.'));};ws.onmessage=e=>{try{handle(JSON.parse(e.data));}catch(err){console.error('서버 메시지 처리 오류',err);}};ws.onclose=e=>{if(authWait)authWait.no(Error(e.code===1008?'초대 코드가 서버 설정과 일치하지 않습니다.':'서버 연결이 종료되었습니다. 배포 로그와 서버 주소를 확인해 주세요.'));if(started)toast('서버 연결이 끊어졌습니다.');};});}
-$('enterGame').onclick=async()=>{const code=$('inviteCode').value.trim();if(!code){$('gateMsg').textContent='초대 코드를 입력하세요.';return;}$('enterGame').disabled=true;$('gateMsg').textContent='초대 코드를 확인하고 있습니다...';try{if(!ws||ws.readyState!==1)await connect();$('gate').style.display='none';$('lobby').style.display='grid';}catch(e){$('gateMsg').textContent=e.message;if(ws&&ws.readyState===1)ws.close();ws=null;}finally{$('enterGame').disabled=false;}};
-async function enter(type){try{if(!ws||ws.readyState!==1)throw Error('먼저 초대 코드로 입장해 주세요.');send({type,name:$('name').value.trim()||'Player',code:$('roomCode').value.trim()});}catch(e){message(e.message);}}
+function connect(){return new Promise((ok,no)=>{ws=new WebSocket(serverUrl);authWait={ok,no};ws.onopen=()=>send({type:'auth',code:''});ws.onerror=()=>{if(authWait){authWait.no(Error('서버에 연결할 수 없습니다.'));authWait=null;}};ws.onmessage=e=>handle(JSON.parse(e.data));ws.onclose=()=>{if(authWait){authWait.no(Error('초대 코드 인증에 실패했습니다.'));authWait=null;}if(started)toast('서버 연결이 끊어졌습니다.');};});}
+$('enterGame').onclick=async()=>{$('enterGame').disabled=true;$('gateMsg').textContent='서버에 연결하고 있습니다...';try{if(!ws||ws.readyState!==1)await connect();$('gate').style.display='none';$('lobby').style.display='grid';}catch(e){$('gateMsg').textContent=e.message;if(ws&&ws.readyState===1)ws.close();ws=null;}finally{$('enterGame').disabled=false;}};
+async function enter(type){try{if(!ws||ws.readyState!==1)throw Error('먼저 초대 코드로 입장해 주세요.');send({type,name:$('name').value.trim()||'Player',code:$('roomCode').value.trim(),capacity:Number($('capacity')?.value||10)});}catch(e){message(e.message);}}
 $('create').onclick=()=>enter('create');$('join').onclick=()=>enter('join');$('start').onclick=()=>send({type:'start'});
 function handle(m){
  if(m.type==='auth_ok'){myId=m.id;if(authWait){authWait.ok();authWait=null;}return;}if(m.type==='auth_error'){if(authWait){authWait.no(Error(m.message));authWait=null;}return;}if(m.type==='hello'){myId=m.id;return;}if(m.type==='error'){message(m.message);return;}
- if(m.type==='joined'){roomCode=m.code;host=m.host;$('codeText').textContent=roomCode;$('waiting').style.display='block';$('start').style.display=host?'block':'none';message('방에 입장했습니다. 친구에게 방 코드를 공유하세요.');return;}
+ if(m.type==='joined'){roomCode=m.code;host=m.host;if($('capacityHud'))$('capacityHud').textContent=m.capacity||$('capacity').value;$('codeText').textContent=roomCode;$('waiting').style.display='block';$('start').style.display=host?'block':'none';message('방에 입장했습니다. 친구에게 방 코드를 공유하세요.');return;}
  if(m.type==='roster'){renderRoster(m.players);$('alive').textContent=m.players.length;return;}
  if(m.type==='started'){startGame(m.state);return;}if(m.type==='state'){if(!started)startGame(m);updateState(m);return;}
+ if(m.type==='bot_positions'){for(const b of m.players||[]){let p=remote.get(b.id);if(!p){p={name:b.name||'AI',target:new THREE.Vector3(b.x,heightAt(b.x,b.z),b.z),yaw:b.yaw,hp:b.hp,alive:b.alive,landed:true,isBot:true};remote.set(b.id,p);addRemote({id:b.id,name:p.name,x:b.x,y:b.y,z:b.z,yaw:b.yaw,hp:b.hp,alive:b.alive,landed:true,isBot:true});}p.target.set(b.x,heightAt(b.x,b.z),b.z);p.yaw=b.yaw;p.alive=b.alive;}return;}
  if(m.type==='move'){const p=remote.get(m.id);if(p){p.target.set(m.x,phase==='survival'?heightAt(m.x,m.z):m.y,m.z);p.yaw=m.yaw;p.landed=m.landed;}return;}
  if(m.type==='phase'){phase=m.phase;phaseEnd=m.state?.endsAt||phaseEnd;updateState(m.state||{});toast('착륙 완료! 안전 구역 안에서 생존하세요.');return;}
  if(m.type==='zone'){zoneRadius=m.zone.r;return;}
@@ -32,9 +28,9 @@ function handle(m){
  if(m.type==='left'){toast(`${m.name}님이 나갔습니다.`);return;}
  if(m.type==='finished'){showResults(m);return;}
 }
-function renderRoster(ps){$('roster').innerHTML=ps.map((p,i)=>`${i+1}. ${escapeHtml(p.name)} ${p.host?'(방장)':''}`).join('<br>')||'참가자를 기다리는 중...';}
+function renderRoster(ps){$('roster').innerHTML=ps.map((p,i)=>`${i+1}. ${escapeHtml(p.name)} ${p.host?'(방장)':''} ${p.isBot?'· AI':''}`).join('<br>')||'참가자를 기다리는 중...';}
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
-function updateState(s){if(s.zone)zoneRadius=s.zone.r;if(s.phase)phase=s.phase;for(const p of s.players||[]){if(p.id===myId){hp=p.hp;updateHp();}else{let r=remote.get(p.id);if(!r){r={name:p.name,target:new THREE.Vector3(p.x,phase==='survival'?heightAt(p.x,p.z):p.y,p.z),yaw:p.yaw,hp:p.hp,alive:p.alive,landed:p.landed};remote.set(p.id,r);addRemote(p);}else{r.target.set(p.x,phase==='survival'?heightAt(p.x,p.z):p.y,p.z);r.yaw=p.yaw;r.hp=p.hp;r.alive=p.alive;r.landed=p.landed;}}} $('alive').textContent=(s.players||[]).filter(p=>p.alive).length||1;}
+function updateState(s){if(s.zone)zoneRadius=s.zone.r;if(s.phase)phase=s.phase;for(const p of s.players||[]){if(p.id===myId){hp=p.hp;updateHp();}else{let r=remote.get(p.id);if(!r){r={name:p.name,target:new THREE.Vector3(p.x,phase==='survival'?heightAt(p.x,p.z):p.y,p.z),yaw:p.yaw,hp:p.hp,alive:p.alive,landed:p.landed,isBot:!!p.isBot};remote.set(p.id,r);addRemote(p);}else{r.target.set(p.x,phase==='survival'?heightAt(p.x,p.z):p.y,p.z);r.yaw=p.yaw;r.hp=p.hp;r.alive=p.alive;r.landed=p.landed;r.isBot=!!p.isBot;}}} $('alive').textContent=(s.players||[]).filter(p=>p.alive).length||1;}
 function startGame(s){if(started)return;started=true;phase=s.phase||'drop';$('lobby').style.display='none';$('hud').style.display='block';init3D();updateState(s);phaseEnd=s.dropEndsAt||0;toast(phase==='drop'?'비행 경로에 진입했습니다. 낙하산으로 착륙하세요.':'생존을 시작하세요!');}
 function updateHp(){$('hp').textContent=hp;$('hpfill').style.width=hp+'%';$('hpfill').style.background=hp<30?'#df806c':'#8ed18c';}
 function seeded(seed){let x=seed|0;return()=>{x=(x*1664525+1013904223)|0;return(x>>>0)/4294967296;};}
@@ -44,14 +40,10 @@ function addBox(w,h,d,material,x,y,z,rot=0){const o=new THREE.Mesh(new THREE.Box
 function toggleCamera(){firstPerson=!firstPerson;$('cameraMode').textContent=firstPerson?'1인칭 시점':'3인칭 시점';$('cameraTouch').textContent=firstPerson?'1인칭':'3인칭';if(me)me.visible=!firstPerson;toast(firstPerson?'1인칭 시점':'3인칭 시점');}
 $('cameraMode').onclick=toggleCamera;$('cameraTouch').onclick=toggleCamera;
 function init3D(){
- scene=new THREE.Scene();scene.background=new THREE.Color(0x9fc4d5);scene.fog=new THREE.FogExp2(0xa9c4ce,.0018);
- camera=new THREE.PerspectiveCamera(67,innerWidth/innerHeight,.1,900);
- const coarse=('ontouchstart' in window)||navigator.maxTouchPoints>0;
- renderer=new THREE.WebGLRenderer({antialias:!coarse,powerPreference:'high-performance',stencilBuffer:false});renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,coarse?1.35:2));renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.12;renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.useLegacyLights=false;renderer.physicallyCorrectLights=true;document.body.appendChild(renderer.domElement);
- const sky=new Sky();sky.scale.setScalar(450000);scene.add(sky);sky.material.uniforms.turbidity.value=7;sky.material.uniforms.rayleigh.value=2.2;sky.material.uniforms.mieCoefficient.value=.004;sky.material.uniforms.mieDirectionalG.value=.82;const sunVector=new THREE.Vector3().setFromSphericalCoords(1,THREE.MathUtils.degToRad(82),THREE.MathUtils.degToRad(215));sky.material.uniforms.sunPosition.value.copy(sunVector);const envScene=new THREE.Scene();const envSky=new Sky();envSky.scale.setScalar(450000);for(const k of ['turbidity','rayleigh','mieCoefficient','mieDirectionalG'])envSky.material.uniforms[k].value=sky.material.uniforms[k].value;envSky.material.uniforms.sunPosition.value.copy(sunVector);envScene.add(envSky);const pmrem=new THREE.PMREMGenerator(renderer);scene.environment=pmrem.fromScene(envScene).texture;pmrem.dispose();
- scene.add(new THREE.HemisphereLight(0xe7f3ff,0x46533d,1.05));const fill=new THREE.DirectionalLight(0xc8dcff,.8);fill.position.set(65,35,-75);scene.add(fill);const sun=new THREE.DirectionalLight(0xffe5c2,3.2);sun.position.set(-60,100,55);sun.castShadow=true;sun.shadow.mapSize.set(coarse?2048:4096,coarse?2048:4096);sun.shadow.camera.left=-145;sun.shadow.camera.right=145;sun.shadow.camera.top=145;sun.shadow.camera.bottom=-145;sun.shadow.bias=-.00015;sun.shadow.normalBias=.025;sun.shadow.radius=3;scene.add(sun);
- composer=new EffectComposer(renderer);composer.addPass(new RenderPass(scene,camera));composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth,innerHeight),.22,.55,.88));composer.addPass(new SMAAPass(innerWidth*renderer.getPixelRatio(),innerHeight*renderer.getPixelRatio()));
- const ocean=new THREE.Mesh(new THREE.PlaneGeometry(900,900),new THREE.MeshPhysicalMaterial({color:0x174c5a,roughness:.2,metalness:.12,clearcoat:.9,clearcoatRoughness:.16,envMapIntensity:1.3}));ocean.rotation.x=-Math.PI/2;ocean.position.y=-1.3;scene.add(ocean);
+ scene=new THREE.Scene();scene.background=new THREE.Color(0x9fc4d5);scene.fog=new THREE.FogExp2(0xa9c4ce,.00235);
+ camera=new THREE.PerspectiveCamera(67,innerWidth/innerHeight,.1,600);renderer=new THREE.WebGLRenderer({antialias:true});renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.18;renderer.outputColorSpace=THREE.SRGBColorSpace;document.body.appendChild(renderer.domElement);
+ scene.add(new THREE.HemisphereLight(0xe7f3ff,0x4b5941,2.05));const fill=new THREE.DirectionalLight(0xd7e7ff,.55);fill.position.set(65,35,-75);scene.add(fill);const sun=new THREE.DirectionalLight(0xffe5c2,2.8);sun.position.set(-60,100,55);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);sun.shadow.camera.left=-150;sun.shadow.camera.right=150;sun.shadow.camera.top=150;sun.shadow.camera.bottom=-150;scene.add(sun);
+ const ocean=new THREE.Mesh(new THREE.PlaneGeometry(900,900),mat(0x315f70,.38));ocean.rotation.x=-Math.PI/2;ocean.position.y=-1.3;scene.add(ocean);
  buildTerrain();buildRoads();buildTown();buildNature();buildLandmarks();
  me=makeCharacter(true);me.position.set(-82,76,0);scene.add(me);clock=new THREE.Clock();
  zoneRing=new THREE.Mesh(new THREE.RingGeometry(.992,1,128),new THREE.MeshBasicMaterial({color:0x70d9ff,side:THREE.DoubleSide}));zoneRing.rotation.x=-Math.PI/2;zoneRing.position.y=.35;scene.add(zoneRing);
@@ -59,11 +51,10 @@ function init3D(){
  buildPlane();const coarse=('ontouchstart' in window)||navigator.maxTouchPoints>0;if(!coarse)renderer.domElement.addEventListener('click',()=>{if(!pointerLocked)renderer.domElement.requestPointerLock();});document.addEventListener('pointerlockchange',()=>pointerLocked=document.pointerLockElement===renderer.domElement);document.addEventListener('mousemove',e=>{if(pointerLocked){yaw-=e.movementX*.0022;pitch=THREE.MathUtils.clamp(pitch-e.movementY*.0018,-.75,.35);}});document.addEventListener('wheel',e=>{camDistance=THREE.MathUtils.clamp(camDistance+e.deltaY*.008,4.2,10.5);},{passive:true});document.addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='Space')e.preventDefault();if(e.code==='KeyV'&&!e.repeat)toggleCamera();});document.addEventListener('keyup',e=>keys[e.code]=false);
  if(coarse){const pad=$('movePad'),knob=$('moveKnob'),look=$('lookPad');const resetMove=()=>{touchMove.x=touchMove.y=0;touchState.moveId=null;knob.style.transform='translate(0px,0px)';};pad.addEventListener('pointerdown',e=>{e.preventDefault();touchState.moveId=e.pointerId;pad.setPointerCapture(e.pointerId);updateStick(e);});pad.addEventListener('pointermove',e=>{if(touchState.moveId===e.pointerId)updateStick(e);});pad.addEventListener('pointerup',resetMove);pad.addEventListener('pointercancel',resetMove);function updateStick(e){const r=pad.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2,dx=e.clientX-cx,dy=e.clientY-cy,len=Math.hypot(dx,dy),max=43,k=len>max?max/len:1;touchMove.x=dx*k/max;touchMove.y=dy*k/max;knob.style.transform=`translate(${dx*k}px,${dy*k}px)`;}
  look.addEventListener('pointerdown',e=>{e.preventDefault();touchState.lookId=e.pointerId;touchState.lastX=e.clientX;touchState.lastY=e.clientY;look.setPointerCapture(e.pointerId);});look.addEventListener('pointermove',e=>{if(touchState.lookId!==e.pointerId)return;const dx=e.clientX-touchState.lastX,dy=e.clientY-touchState.lastY;touchState.lastX=e.clientX;touchState.lastY=e.clientY;yaw-=dx*.006;pitch=THREE.MathUtils.clamp(pitch-dy*.004,-.75,.35);});const endLook=e=>{if(touchState.lookId===e.pointerId)touchState.lookId=null;};look.addEventListener('pointerup',endLook);look.addEventListener('pointercancel',endLook);$('runTouch').addEventListener('pointerdown',e=>{e.preventDefault();touchState.run=true;});['pointerup','pointercancel','pointerleave'].forEach(ev=>$('runTouch').addEventListener(ev,()=>touchState.run=false));$('jumpTouch').addEventListener('pointerdown',e=>{e.preventDefault();touchState.jump=true;});['pointerup','pointercancel','pointerleave'].forEach(ev=>$('jumpTouch').addEventListener(ev,()=>touchState.jump=false));}
- addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);if(composer)composer.setSize(innerWidth,innerHeight);});animate();
+ addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});animate();
 }
-function makeGroundTexture(){const canvas=document.createElement('canvas');canvas.width=canvas.height=512;const ctx=canvas.getContext('2d');ctx.fillStyle='#89936a';ctx.fillRect(0,0,512,512);let seed=18271;const rnd=()=>((seed=(seed*1664525+1013904223)>>>0)/4294967296);for(let i=0;i<18000;i++){const x=rnd()*512,y=rnd()*512,r=.5+rnd()*3.2,a=.025+rnd()*.12;ctx.fillStyle=`rgba(${55+Math.floor(rnd()*90)},${65+Math.floor(rnd()*85)},${35+Math.floor(rnd()*45)},${a})`;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();}for(let i=0;i<450;i++){const x=rnd()*512,y=rnd()*512;ctx.strokeStyle=`rgba(40,48,30,${.04+rnd()*.08})`;ctx.lineWidth=.5+rnd()*1.5;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+(rnd()-.5)*22,y+(rnd()-.5)*22);ctx.stroke();}const tex=new THREE.CanvasTexture(canvas);tex.wrapS=tex.wrapT=THREE.RepeatWrapping;tex.repeat.set(5,5);tex.colorSpace=THREE.SRGBColorSpace;tex.anisotropy=renderer.capabilities.getMaxAnisotropy();return tex;}
 function buildTerrain(){
- const N=230,S=240,verts=[],inds=[],uv=[],colors=[];
+ const N=190,S=240,verts=[],inds=[],uv=[],colors=[];
  for(let iz=0;iz<=N;iz++)for(let ix=0;ix<=N;ix++){
   const x=(ix/N-.5)*S,z=(iz/N-.5)*S,y=heightAt(x,z);
   const detail=Math.sin(x*.34+Math.sin(z*.13))*0.34+Math.cos(z*.29-x*.17)*.24+Math.sin((x+z)*.8)*.08;
@@ -75,8 +66,7 @@ function buildTerrain(){
  }
  for(let iz=0;iz<N;iz++)for(let ix=0;ix<N;ix++){const a=iz*(N+1)+ix,b=a+1,c=a+N+1,d=c+1;inds.push(a,c,b,b,c,d);}
  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(verts,3));g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(inds);g.computeVertexNormals();
- const groundTex=makeGroundTexture();const terrain=new THREE.Mesh(g,new THREE.MeshStandardMaterial({color:0xffffff,roughness:.96,vertexColors:true,map:groundTex,bumpMap:groundTex,bumpScale:.1}));terrain.receiveShadow=true;terrain.castShadow=true;scene.add(terrain);
- const farMat=new THREE.MeshStandardMaterial({color:0x647d78,roughness:1,flatShading:true,fog:true});for(let i=0;i<22;i++){const a=i/22*Math.PI*2,r=165+(i%3)*9,h=24+(i*17%31),rad=18+(i%5)*4;const peak=new THREE.Mesh(new THREE.ConeGeometry(rad,h,7,2),farMat);peak.position.set(Math.cos(a)*r,h*.38-1,Math.sin(a)*r);peak.rotation.y=a*.7;scene.add(peak);}
+ const terrain=new THREE.Mesh(g,new THREE.MeshStandardMaterial({color:0xffffff,roughness:1,vertexColors:true}));terrain.receiveShadow=true;terrain.castShadow=true;scene.add(terrain);
  const shore=new THREE.Mesh(new THREE.RingGeometry(111,122,180),mat(0xb5a47a));shore.rotation.x=-Math.PI/2;shore.position.y=.12;shore.receiveShadow=true;scene.add(shore);
  // scattered grass clumps: lightweight instanced blades
  const bladeGeo=new THREE.ConeGeometry(.055,.48,3);bladeGeo.translate(0,.22,0);
@@ -125,8 +115,8 @@ function buildTown(){
 function buildNature(){
  // Shared geometry + instancing keeps the richer forest usable on tablets.
  const trunkGeo=new THREE.CylinderGeometry(.16,.38,1,9),branchGeo=new THREE.CylinderGeometry(.07,.15,1,7);
- const leafGeo=new THREE.IcosahedronGeometry(1,3),trunkMat=mat(0x59432f),branchMat=mat(0x684b32),leafMats=[mat(0x365b3b),mat(0x466d42),mat(0x58794a),mat(0x6b8050)];
- const count=205,trunks=new THREE.InstancedMesh(trunkGeo,trunkMat,count),branches=new THREE.InstancedMesh(branchGeo,branchMat,count*2),crowns=leafMats.map(m=>new THREE.InstancedMesh(leafGeo,m,count*2));
+ const leafGeo=new THREE.IcosahedronGeometry(1,2),trunkMat=mat(0x59432f),branchMat=mat(0x684b32),leafMats=[mat(0x365b3b),mat(0x466d42),mat(0x58794a),mat(0x6b8050)];
+ const count=155,trunks=new THREE.InstancedMesh(trunkGeo,trunkMat,count),branches=new THREE.InstancedMesh(branchGeo,branchMat,count*2),crowns=leafMats.map(m=>new THREE.InstancedMesh(leafGeo,m,count*2));
  const dummy=new THREE.Object3D();let bi=0,ci=0;
  for(let i=0;i<count;i++){
   let x=(rand()-.5)*220,z=(rand()-.5)*220;if(Math.hypot(x,z)<22||Math.abs(x)<15&&Math.abs(z)<15){x+=27;z-=24;}
@@ -137,7 +127,7 @@ function buildNature(){
  }
  [trunks,branches,...crowns].forEach(m=>{m.castShadow=true;m.receiveShadow=true;scene.add(m);});
  // boulders, smaller stones and fallen logs
- const rockGeo=new THREE.DodecahedronGeometry(1,2),rocks=new THREE.InstancedMesh(rockGeo,mat(0x77796f),105);
+ const rockGeo=new THREE.DodecahedronGeometry(1,1),rocks=new THREE.InstancedMesh(rockGeo,mat(0x77796f),105);
  for(let i=0;i<105;i++){const x=(rand()-.5)*220,z=(rand()-.5)*220,y=heightAt(x,z),sc=.45+rand()*1.75;dummy.position.set(x,y+sc*.35,z);dummy.scale.set(sc*(.8+rand()*.6),sc*.55,sc*(.8+rand()*.7));dummy.rotation.set(rand()*.5,rand()*Math.PI,rand()*.5);dummy.updateMatrix();rocks.setMatrixAt(i,dummy.matrix);}rocks.castShadow=true;rocks.receiveShadow=true;scene.add(rocks);
  const logMat=mat(0x6a5038);for(let i=0;i<12;i++){const x=(rand()-.5)*180,z=(rand()-.5)*180,y=heightAt(x,z),log=new THREE.Mesh(new THREE.CylinderGeometry(.22,.28,2.8,8),logMat);log.rotation.z=Math.PI/2;log.rotation.y=rand()*Math.PI;log.position.set(x,y+.25,z);log.castShadow=true;scene.add(log);}
 }
@@ -222,6 +212,6 @@ function animate(){requestAnimationFrame(animate);if(!started)return;const dt=Ma
  for(const [id,p] of remote){const g=remoteMeshes.get(id);if(!g)continue;const prevX=g.position.x,prevZ=g.position.z;g.position.lerp(p.target,1-Math.exp(-12*dt));g.rotation.y=p.yaw;g.visible=p.alive;if(p.landed&&g.userData.parachute){g.userData.parachute.removeFromParent();g.userData.parachute=null;}if(!p.landed&&!g.userData.parachute)addParachute(g);const remoteSpeed=Math.hypot(g.position.x-prevX,g.position.z-prevZ)/Math.max(dt,.001)*1.8;animateCharacter(g,dt,remoteSpeed,p.landed,0);}
  if(phase==='drop'){const remain=Math.max(0,Math.ceil((phaseEnd-Date.now())/1000));$('timer').textContent=`착륙까지 ${remain}초`;$('phaseBanner').textContent='낙하산 착륙';if(plane){plane.position.x=-115+(1-remain/18)*230;plane.position.z=-8;}}else{$('timer').textContent='안전 구역 안에서 생존하세요';$('phaseBanner').textContent='생존 단계';}
  if(zoneRing){zoneRing.scale.set(zoneRadius,zoneRadius,1);zoneWall.scale.set(zoneRadius,1,zoneRadius);zoneWall.position.set(0,21,0);$('zone').textContent=Math.round(zoneRadius);}
- if(composer)composer.render();else renderer.render(scene,camera);
+ renderer.render(scene,camera);
 }
 function showResults(m){$('end').style.display='grid';$('endTitle').textContent=m.winner?`${m.winner} 생존 성공!`:'경기 종료';$('endText').textContent=m.winner?`${m.winner} 플레이어가 마지막까지 살아남았습니다.`:'마지막 생존자가 결정되지 않았습니다.';$('ranking').innerHTML=(m.ranking||[]).map(p=>`<div class="rankrow"><span>${p.rank}위 · ${escapeHtml(p.name)}</span><span>${p.alive?'생존':'탈락'} · ${p.hp} HP</span></div>`).join('');}

@@ -1,8 +1,8 @@
 {
   "name": "last-island-survival",
-  "version": "3.0.0",
+  "version": "2.2.0",
   "private": true,
-  "description": "Enhanced cinematic 3D island survival game with physically based lighting, procedural terrain materials and post-processing",
+  "description": "Multiplayer 3D island survival game with solo AI bots and selectable room capacity",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
