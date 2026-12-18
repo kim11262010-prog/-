@@ -1,8 +1,8 @@
 {
   "name": "last-island-survival",
-  "version": "2.4.0",
+  "version": "2.6.0",
   "private": true,
-  "description": "Hunger Games-style multiplayer 3D battle royale with loot rarity, weapons, armor and AI bots",
+  "description": "Open-access island battle royale with room browser, random drops, AI combat, loot rarity and high-quality Three.js graphics",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
