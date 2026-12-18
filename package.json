@@ -1,8 +1,8 @@
 {
   "name": "last-island-survival",
-  "version": "2.2.0",
+  "version": "2.4.0",
   "private": true,
-  "description": "Multiplayer 3D island survival game with solo AI bots and selectable room capacity",
+  "description": "Hunger Games-style multiplayer 3D battle royale with loot rarity, weapons, armor and AI bots",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
